@@ -31,6 +31,7 @@ docker_volumes: []
 docker_options:
   - --network=host
   - --runtime=mthreads
+  - --env=MTHREADS_VISIBLE_DEVICES=0,1,2,3
   - --env=MTHREADS_DRIVER_CAPABILITIES=compute,utility
   - --privileged
   - --ipc=host
