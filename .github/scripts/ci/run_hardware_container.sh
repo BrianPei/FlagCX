@@ -57,6 +57,12 @@ while IFS= read -r argument; do
   fi
 done <<<"$docker_args_text"
 
+# Permit a focused MUSA SlicedAR size sweep in the configured hardware container.
+if [[ "$platform" == mthreads && "$workload" == perf-test-experimental &&
+      -n "${FLAGCX_CI_MUSA_SLICED_AR_MAX_BYTES:-}" ]]; then
+  docker_args+=(--env FLAGCX_CI_MUSA_SLICED_AR_MAX_BYTES)
+fi
+
 for proxy_var in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
   if [[ -n "${!proxy_var:-}" ]]; then
     docker_args+=(--env "$proxy_var")

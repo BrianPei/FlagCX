@@ -30,5 +30,5 @@ common_env=(
 )
 
 unirunner_platform=MUSA
-unirunner_sliced_ar_max_bytes=${FLAGCX_CI_MUSA_SLICED_AR_MAX_BYTES:-64M}
+unirunner_sliced_ar_max_bytes=${FLAGCX_CI_MUSA_SLICED_AR_MAX_BYTES:-256K}
 source "$project_root/.github/scripts/ci/run_unirunner_perf_experimental.sh" || exit $?

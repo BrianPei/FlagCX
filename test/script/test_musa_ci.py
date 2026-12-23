@@ -479,7 +479,7 @@ source "$GITHUB_WORKSPACE/.github/scripts/ci/run_mthreads_perf_experimental.sh"
                     self.assertEqual(args[args.index("-v") + 1], "1")
             sliced = calls[-1]["args"]
             self.assertIn("FLAGCX_UNIRUNNER_ALGO=6", sliced)
-            self.assertEqual(sliced[sliced.index("-e") + 1], "64M")
+            self.assertEqual(sliced[sliced.index("-e") + 1], "256K")
 
     def test_experimental_preserves_launcher_failures(self):
         for label in ("MUSA experimental AllGatherGemm", "MUSA experimental group and IPC errors", "MUSA experimental IpcRingAR", "MUSA experimental SlicedAR"):
