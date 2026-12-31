@@ -28,6 +28,10 @@ runner_labels:
 
 docker_volumes: []
 
+# Enter the runner's host network namespace from a GitHub Actions job container.
+job_container_options:
+  - --cap-add=SYS_ADMIN
+
 docker_options:
   - --network=host
   - --shm-size=100gb

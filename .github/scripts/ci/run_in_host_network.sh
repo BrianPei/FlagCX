@@ -13,6 +13,7 @@ if [[ "${1:-}" == --in-host-network ]]; then
   fi
   echo "Hardware workload network namespace: $actual_namespace (host)"
   python3 - <<'PY'
+import os
 import socket
 import subprocess
 import tempfile
@@ -38,31 +39,36 @@ if any(line.split()[:2] == ["nameserver", "127.0.0.11"]
 
 interfaces = {name for _, name in socket.if_nameindex()}
 print("Network interfaces: " + ", ".join(sorted(interfaces)), flush=True)
-usable_ports = 0
-for port in sorted(Path("/sys/class/infiniband").glob("mlx5_*/ports/*")):
-    if not (port / "state").read_text().startswith("4:"):
-        continue
-    if (port / "link_layer").read_text().strip() != "Ethernet":
-        continue
-    gid_interfaces = set()
-    for entry in (port / "gid_attrs/ndevs").glob("*"):
-        try:
-            name = entry.read_text().strip()
-        except OSError:
-            # Unpopulated GID table slots can return EINVAL/ENODEV.
+require_rdma = os.environ.get("FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA", "1").lower()
+if require_rdma not in {"0", "false", "no"}:
+    usable_ports = 0
+    for port in sorted(Path("/sys/class/infiniband").glob("mlx5_*/ports/*")):
+        if not (port / "state").read_text().startswith("4:"):
             continue
-        if name:
-            gid_interfaces.add(name)
-    visible = gid_interfaces & interfaces
-    print(f"RDMA {port.parent.parent.name} port {port.name}: "
-          f"GID interfaces={sorted(gid_interfaces)}, visible={sorted(visible)}",
+        if (port / "link_layer").read_text().strip() != "Ethernet":
+            continue
+        gid_interfaces = set()
+        for entry in (port / "gid_attrs/ndevs").glob("*"):
+            try:
+                name = entry.read_text().strip()
+            except OSError:
+                # Unpopulated GID table slots can return EINVAL/ENODEV.
+                continue
+            if name:
+                gid_interfaces.add(name)
+        visible = gid_interfaces & interfaces
+        print(f"RDMA {port.parent.parent.name} port {port.name}: "
+              f"GID interfaces={sorted(gid_interfaces)}, visible={sorted(visible)}",
+              flush=True)
+        if not visible:
+            raise SystemExit("RDMA GID interfaces are absent from the selected host "
+                             "network namespace; check the runner/DinD host network")
+        usable_ports += 1
+    if not usable_ports:
+        raise SystemExit("No ACTIVE RoCE port is visible in the host network namespace")
+else:
+    print("RDMA namespace preflight disabled; platform workload performs its own validation",
           flush=True)
-    if not visible:
-        raise SystemExit("RDMA GID interfaces are absent from the selected host "
-                         "network namespace; check the runner/DinD host network")
-    usable_ports += 1
-if not usable_ports:
-    raise SystemExit("No ACTIVE RoCE port is visible in the host network namespace")
 PY
   exec "$@"
 fi

@@ -1239,17 +1239,10 @@ flagcx_ci_limit_timeout "$FLAGCX_CI_MPI_TIMEOUT" details
             self.assertEqual(logs["if"], "always()")
             self.assertEqual(logs["with"]["name"],
                              "attempts-${{ github.job }}-${{ github.run_attempt }}")
-            if platform != "kunlunxin":
-                self.assertIn(f"flagcx-{platform}-torch_api-", job["env"]["FLAGCX_CI_CONTAINER_NAME"])
-                self.assertIn("github.run_attempt", job["env"]["FLAGCX_CI_CONTAINER_NAME"])
-                self.assertEqual(steps["Cleanup Torch container"]["if"], "always()")
-                self.assertIn('docker rm --force "$FLAGCX_CI_CONTAINER_NAME"',
-                              steps["Cleanup Torch container"]["run"])
-                image = next(step["env"]["FLAGCX_CI_IMAGE"] for step in job["steps"]
-                             if "FLAGCX_CI_IMAGE" in step.get("env", {}))
-            else:
-                image = job["container"]["image"]
+            image = job["container"]["image"]
+            self.assertIn(f"outputs.{platform}_container_options", job["container"]["options"])
             self.assertEqual(image, f"${{{{ needs.load-hardware-container-configs.outputs.{platform}_ci_image }}}}")
+            self.assertNotIn("FLAGCX_CI_CONTAINER_NAME", job.get("env", {}))
             self.assertNotIn("strategy", job)
             self.assertNotIn("FLAGCX_EXPECT_TORCH", job.get("env", {}))
             loader = ["ruby", ".github/scripts/ci/load_platform_config.rb", platform]
@@ -1333,21 +1326,28 @@ flagcx_ci_limit_timeout "$FLAGCX_CI_MPI_TIMEOUT" details
                 self.assertIn("FLAGCICD_TOKEN_SET == 'true'", upload["if"])
                 self.assertIn("hashFiles(env.COVERAGE_REPORT)", upload["if"])
                 self.assertIn("github.event.issue.number", upload["with"]["pr_id"])
-                if platform != "kunlunxin":
-                    self.assertNotIn("container", job)
+                self.assertIn("container", job)
+                self.assertIn(
+                    f"outputs.{platform}_ci_image", job["container"]["image"]
+                )
+                self.assertIn(
+                    f"outputs.{platform}_container_options",
+                    job["container"]["options"],
+                )
                 self.assertIn("Collect Python coverage report", steps)
                 self.assertIn('cp "$FLAGCX_CI_LOG_DIR/$COVERAGE_REPORT" "$COVERAGE_REPORT"',
                               steps["Collect Python coverage report"]["run"])
                 self.assertEqual(archive["path"], upload["with"]["report_path"])
                 display = "musa" if platform == "mthreads" else platform
-                suffix = "in job container" if platform == "kunlunxin" else "in configured container"
-                workload = steps[f"Run torch-api-test ({display}) {suffix}"]
+                workload = steps[f"Run torch-api-test ({display}) in job container"]
                 self.assertEqual(workload["env"]["FLAGCX_CI_TORCH_COVERAGE"], "1")
+                self.assertIn("run_in_host_network.sh", workload["run"])
+                self.assertIn(f"run_hardware_workload.sh {platform} torch-api", workload["run"])
+                self.assertNotIn("run_hardware_container.sh", workload["run"])
+                self.assertNotIn("docker run", workload["run"])
                 runner = (REPO_ROOT / f".github/scripts/ci/run_{platform}_workload.sh").read_text()
                 self.assertIn('bash "$project_root/.github/scripts/ci/run_torch_coverage.sh"', runner)
 
-        container_runner = (REPO_ROOT / ".github/scripts/ci/run_hardware_container.sh").read_text()
-        self.assertIn('coverage-${platform}-gpu-torch.json', container_runner)
         runner = (REPO_ROOT / ".github/scripts/ci/run_torch_coverage.sh").read_text()
         self.assertIn("--cov=src/flagcx --cov=plugin/torch --cov-report=", runner)
         self.assertIn('COVERAGE_FILE="$unit_coverage_file"', runner)

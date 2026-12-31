@@ -56,13 +56,21 @@ end
 
 docker_options.each { |option| validate_argument.call(option, "docker_options") }
 docker_volumes.each { |volume| validate_argument.call(volume, "docker_volumes") }
-job_container_volumes = config.fetch("job_container_volumes", docker_volumes)
+host_proc_volume = "/proc:/run/flagcx-host-proc:ro"
+job_container_volumes = config.fetch(
+  "job_container_volumes", docker_volumes + [host_proc_volume]
+)
 abort "#{config_path}: job_container_volumes must be an array" unless job_container_volumes.is_a?(Array)
 job_container_volumes.each { |volume| validate_argument.call(volume, "job_container_volumes") }
+job_container_options = config.fetch("job_container_options", [])
+unless job_container_options.is_a?(Array)
+  abort "#{config_path}: job_container_options must be an array"
+end
+job_container_options.each { |option| validate_argument.call(option, "job_container_options") }
 
 docker_args = docker_options + docker_volumes.map { |volume| "--volume=#{volume}" }
-# Actions manages its job network and entrypoint. Pass the remaining hardware
-# options to container: jobs without invoking the Docker workload wrapper.
+# Actions manages each job container's network and entrypoint. Workloads that
+# need host networking enter the host network namespace from inside the job.
 container_options = docker_options.reject do |option|
   option.match?(/\A--(?:network|entrypoint)(?:=|\s|\z)/)
 end
@@ -82,7 +90,10 @@ outputs = {
   "runs_on" => JSON.generate(runner_labels),
   "docker_args" => docker_args.join("\n"),
   "container_options" => container_options.join(" "),
-  "mounted_container_options" => (container_options + job_container_volumes.map { |v| "--volume=#{v}" }).join(" "),
+  "mounted_container_options" => (
+    container_options + job_container_options +
+    job_container_volumes.map { |volume| "--volume=#{volume}" }
+  ).join(" "),
   "container_volumes" => JSON.generate(job_container_volumes),
   "set_env" => set_env,
   "unit_test_suites" => JSON.generate(suites),

@@ -291,11 +291,18 @@ sys.exit(29)
                 display = "perf-test-experimental" if workload == "perf-test-experimental" else prefix
                 self.assertEqual(job["name"], f"{display} (musa)")
                 self.assertIn(key, jobs[completion]["needs"])
+                runner_marker = (
+                    "run_in_host_network.sh" if workload == "torch-api"
+                    else "run_hardware_container.sh"
+                )
                 run_step = next(step for step in job["steps"]
-                                if "run_hardware_container.sh" in step.get("run", ""))
+                                if runner_marker in step.get("run", ""))
                 env = {**job.get("env", {}), **run_step.get("env", {})}
                 command = run_step["run"].replace('"$FLAGCX_CI_PLATFORM"', env.get("FLAGCX_CI_PLATFORM", ""))
                 self.assertIn(f"mthreads {workload}", command)
+                if workload == "torch-api":
+                    self.assertIn("run_hardware_workload.sh", command)
+                    self.assertIn("container", job)
                 self.assertEqual(
                     env["FLAGCX_CI_IGNORE_TEST"],
                     "${{ needs.load-hardware-container-configs.outputs.mthreads_ignore_test }}")

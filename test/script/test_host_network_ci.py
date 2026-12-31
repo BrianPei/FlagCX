@@ -14,6 +14,34 @@ SCRIPT = ROOT / ".github/scripts/ci/run_in_host_network.sh"
 
 
 class HostNetworkCiTest(unittest.TestCase):
+    def test_all_torch_coverage_jobs_use_job_containers(self):
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/torch-api-test.yml").read_text()
+        )
+        for platform in (
+            "iluvatar", "hygon", "cuda", "metax", "ppu", "mthreads",
+            "ascend", "kunlunxin",
+        ):
+            with self.subTest(platform=platform):
+                job = workflow["jobs"][f"torch-api-test-{platform}"]
+                self.assertIn("container", job)
+                self.assertIn(f"outputs.{platform}_ci_image", job["container"]["image"])
+                self.assertIn(
+                    f"outputs.{platform}_container_options", job["container"]["options"]
+                )
+                step = next(
+                    item for item in job["steps"]
+                    if item.get("name", "").startswith("Run torch-api-test")
+                )
+                self.assertIn("run_in_host_network.sh", step["run"])
+                self.assertIn("run_hardware_workload.sh", step["run"])
+                self.assertNotIn("run_hardware_container.sh", step["run"])
+                self.assertNotIn("docker run", step["run"])
+                if platform != "kunlunxin":
+                    self.assertEqual(
+                        step["env"]["FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA"], "0"
+                    )
+
     def test_all_kunlunxin_workloads_enter_host_network(self):
         for workflow, job, step in (
             ("unit_tests_common.yml", "kunlunxin_unit_test",

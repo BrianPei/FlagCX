@@ -219,29 +219,43 @@ class IluvatarWorkflowTest(unittest.TestCase):
                     self.assertIn(name, jobs[gate]["env"]["ILUVATAR_RESULT"])
                 steps = {step.get("name"): step for step in job["steps"]}
                 workload = "perf" if kind == "perf-test" else "torch-api"
-                run = steps[f"Run {kind} (iluvatar) in configured container"]
+                suffix = "in configured container" if workload == "perf" else "in job container"
+                run = steps[f"Run {kind} (iluvatar) {suffix}"]
                 env = {**job.get("env", {}), **run.get("env", {})}
                 image = "needs.load-hardware-container-configs.outputs.iluvatar_ci_image"
-                self.assertEqual(env["FLAGCX_CI_IMAGE"], "${{ " + image + " }}")
+                if workload == "perf":
+                    self.assertEqual(env["FLAGCX_CI_IMAGE"], "${{ " + image + " }}")
+                else:
+                    self.assertEqual(job["container"]["image"], "${{ " + image + " }}")
+                    self.assertIn("run_in_host_network.sh", run["run"])
+                    self.assertNotIn("run_hardware_container.sh", run["run"])
                 self.assertIn("pipefail", run["run"])
                 self.assertIn(f"iluvatar {workload}", run["run"])
                 self.assertEqual(steps["Upload test attempt logs"]["if"], "always()")
-                cleanup = "Cleanup Torch container" if workload == "torch-api" else "Cleanup perf container"
-                self.assertEqual(steps[cleanup]["if"], "always()")
+                if workload == "perf":
+                    self.assertEqual(steps["Cleanup perf container"]["if"], "always()")
 
     def test_container_failure_survives_log_pipeline(self):
         for filename, kind in (("test.yml", "perf-test"), ("torch-api-test.yml", "torch-api-test")):
             jobs = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())["jobs"]
             step = next(step for step in jobs[f"{kind}-iluvatar"]["steps"]
-                        if step.get("name") == f"Run {kind} (iluvatar) in configured container")
+                        if step.get("name") == (
+                            f"Run {kind} (iluvatar) in configured container"
+                            if kind == "perf-test"
+                            else f"Run {kind} (iluvatar) in job container"
+                        ))
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                handler = root / ".github/scripts/ci/run_hardware_container.sh"
+                handler_name = (
+                    "run_hardware_container.sh" if kind == "perf-test"
+                    else "run_in_host_network.sh"
+                )
+                handler = root / ".github/scripts/ci" / handler_name
                 handler.parent.mkdir(parents=True)
                 handler.write_text('echo "mock build failed"; exit 27\n')
                 env = os.environ.copy()
                 env.update(GITHUB_WORKSPACE=str(root), FLAGCX_CI_LOG_DIR=str(root / "logs"))
-                result = subprocess.run(["bash", "-c", step["run"]], env=env,
+                result = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env,
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 27)
                 self.assertIn("mock build failed", next((root / "logs").glob("*.log")).read_text())

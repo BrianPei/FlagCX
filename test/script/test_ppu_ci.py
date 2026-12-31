@@ -497,15 +497,19 @@ if label == os.environ["FAIL_LABEL"]:
         self.assertIn("ppu perf-test-experimental", perf_workflow)
         self.assertIn("PERF_NEEDS:", perf_workflow)
         self.assertIn("torch-api-test-ppu:", torch_workflow)
-        self.assertEqual(yaml.safe_load(torch_workflow)["jobs"]["torch-api-test-ppu"]["name"],
+        torch_job = yaml.safe_load(torch_workflow)["jobs"]["torch-api-test-ppu"]
+        self.assertEqual(torch_job["name"],
                          "torch-api-test (ppu)")
-        self.assertIn("run_hardware_container.sh\"", torch_workflow)
-        self.assertIn("ppu torch-api", torch_workflow)
+        torch_run = next(step["run"] for step in torch_job["steps"]
+                         if "run_hardware_workload.sh" in step.get("run", ""))
+        self.assertIn("run_in_host_network.sh", torch_run)
+        self.assertIn("ppu torch-api", torch_run)
 
-        # BAREX needs host networking. GitHub Actions job containers reject
-        # --network, so the PPU jobs must launch Docker explicitly.
+        # BAREX needs host networking. The Torch job enters the runner's host
+        # network namespace from the Actions job container.
         self.assertNotIn("container", yaml.safe_load(perf_workflow)["jobs"]["perf-test-ppu"])
-        self.assertNotIn("container", yaml.safe_load(torch_workflow)["jobs"]["torch-api-test-ppu"])
+        self.assertIn("container", torch_job)
+        self.assertIn("outputs.ppu_container_options", torch_job["container"]["options"])
 
         container_runner = (
             REPO_ROOT / ".github/scripts/ci/run_hardware_container.sh"
@@ -523,8 +527,9 @@ if label == os.environ["FAIL_LABEL"]:
         ):
             self.assertIn(variable, container_runner)
             self.assertIn(variable, perf_workflow)
-            self.assertIn(variable, torch_workflow)
+        self.assertIn("FLAGCX_CI_SET_ENV", torch_workflow)
         self.assertIn("--network=host", ppu_config)
+        self.assertIn("--cap-add=SYS_ADMIN", ppu_config)
 
 if __name__ == "__main__":
     unittest.main()

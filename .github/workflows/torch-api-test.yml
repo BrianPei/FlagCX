@@ -69,36 +69,43 @@ jobs:
       cuda_set_env: ${{ steps.cuda.outputs.set_env }}
       cuda_ignore_test: ${{ steps.cuda.outputs.ignore_test }}
       cuda_ci_image: ${{ steps.cuda.outputs.ci_image }}
+      cuda_container_options: ${{ steps.cuda.outputs.mounted_container_options }}
       cuda_runs_on: ${{ steps.cuda.outputs.runs_on }}
       metax_docker_args: ${{ steps.metax.outputs.docker_args }}
       metax_set_env: ${{ steps.metax.outputs.set_env }}
       metax_ignore_test: ${{ steps.metax.outputs.ignore_test }}
       metax_ci_image: ${{ steps.metax.outputs.ci_image }}
+      metax_container_options: ${{ steps.metax.outputs.mounted_container_options }}
       metax_runs_on: ${{ steps.metax.outputs.runs_on }}
       iluvatar_docker_args: ${{ steps.iluvatar.outputs.docker_args }}
       iluvatar_set_env: ${{ steps.iluvatar.outputs.set_env }}
       iluvatar_ignore_test: ${{ steps.iluvatar.outputs.ignore_test }}
       iluvatar_ci_image: ${{ steps.iluvatar.outputs.ci_image }}
+      iluvatar_container_options: ${{ steps.iluvatar.outputs.mounted_container_options }}
       iluvatar_runs_on: ${{ steps.iluvatar.outputs.runs_on }}
       hygon_docker_args: ${{ steps.hygon.outputs.docker_args }}
       hygon_set_env: ${{ steps.hygon.outputs.set_env }}
       hygon_ignore_test: ${{ steps.hygon.outputs.ignore_test }}
       hygon_ci_image: ${{ steps.hygon.outputs.ci_image }}
+      hygon_container_options: ${{ steps.hygon.outputs.mounted_container_options }}
       hygon_runs_on: ${{ steps.hygon.outputs.runs_on }}
       ppu_docker_args: ${{ steps.ppu.outputs.docker_args }}
       ppu_set_env: ${{ steps.ppu.outputs.set_env }}
       ppu_ignore_test: ${{ steps.ppu.outputs.ignore_test }}
       ppu_ci_image: ${{ steps.ppu.outputs.ci_image }}
+      ppu_container_options: ${{ steps.ppu.outputs.mounted_container_options }}
       ppu_runs_on: ${{ steps.ppu.outputs.runs_on }}
       mthreads_docker_args: ${{ steps.mthreads.outputs.docker_args }}
       mthreads_set_env: ${{ steps.mthreads.outputs.set_env }}
       mthreads_ignore_test: ${{ steps.mthreads.outputs.ignore_test }}
       mthreads_ci_image: ${{ steps.mthreads.outputs.ci_image }}
+      mthreads_container_options: ${{ steps.mthreads.outputs.mounted_container_options }}
       mthreads_runs_on: ${{ steps.mthreads.outputs.runs_on }}
       ascend_docker_args: ${{ steps.ascend.outputs.docker_args }}
       ascend_set_env: ${{ steps.ascend.outputs.set_env }}
       ascend_ignore_test: ${{ steps.ascend.outputs.ignore_test }}
       ascend_ci_image: ${{ steps.ascend.outputs.ci_image }}
+      ascend_container_options: ${{ steps.ascend.outputs.mounted_container_options }}
       ascend_runs_on: ${{ steps.ascend.outputs.runs_on }}
       kunlunxin_docker_args: ${{ steps.kunlunxin.outputs.docker_args }}
       kunlunxin_container_options: ${{ steps.kunlunxin.outputs.mounted_container_options }}
@@ -151,14 +158,22 @@ jobs:
     name: torch-api-test (iluvatar)
     needs: load-hardware-container-configs
     runs-on: ${{ fromJSON(needs.load-hardware-container-configs.outputs.iluvatar_runs_on) }}
+    container:
+      image: ${{ needs.load-hardware-container-configs.outputs.iluvatar_ci_image }}
+      options: ${{ needs.load-hardware-container-configs.outputs.iluvatar_container_options }}
     timeout-minutes: 65
     env:
-      FLAGCX_CI_CONTAINER_NAME: flagcx-iluvatar-torch_api-${{ github.run_id }}-${{ github.run_attempt }}
       COVERAGE_REPORT: coverage-iluvatar-gpu-torch.json
       COVERAGE_ARTIFACT: coverage-iluvatar-gpu-torch
       FLAGCICD_TOKEN_SET: ${{ secrets.FLAGCICD_API_TOKEN != '' }}
 
     steps:
+      - &torch-trust-workspace
+        name: Trust workspace and submodules for checkout
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/third-party/json"
       - &torch-checkout
         name: Checkout Code
         uses: actions/checkout@v7
@@ -169,31 +184,20 @@ jobs:
           persist-credentials: false
           set-safe-directory: true
 
-      - &torch-docker
-        name: Check Docker
-        shell: bash
-        run: docker version
-
-      - name: Run torch-api-test (iluvatar) in configured container
+      - name: Run torch-api-test (iluvatar) in job container
         shell: bash
         env:
           FLAGCX_CI_TORCH_COVERAGE: '1'
-          FLAGCX_CI_DOCKER_ARGS: ${{ needs.load-hardware-container-configs.outputs.iluvatar_docker_args }}
-          FLAGCX_CI_IMAGE: ${{ needs.load-hardware-container-configs.outputs.iluvatar_ci_image }}
+          FLAGCX_CI_COVERAGE_REPORT: ${{ github.workspace }}/.ci-logs/coverage-iluvatar-gpu-torch.json
           FLAGCX_CI_SET_ENV: ${{ needs.load-hardware-container-configs.outputs.iluvatar_set_env }}
           FLAGCX_CI_IGNORE_TEST: ${{ needs.load-hardware-container-configs.outputs.iluvatar_ignore_test }}
+          FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA: '0'
         run: |
           set -euo pipefail
           mkdir -p "$FLAGCX_CI_LOG_DIR"
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci/run_hardware_container.sh" \
-            iluvatar torch-api 2>&1 | tee "$FLAGCX_CI_LOG_DIR/iluvatar-torch-api.log"
-
-      - &torch-cleanup
-        name: Cleanup Torch container
-        if: always()
-        shell: bash
-        run: docker rm --force "$FLAGCX_CI_CONTAINER_NAME" >/dev/null 2>&1 || true
-
+          bash .github/scripts/ci/run_in_host_network.sh \
+            bash .github/scripts/ci/run_hardware_workload.sh iluvatar torch-api "$FLAGCX_CI_SET_ENV" '' \
+            2>&1 | tee "$FLAGCX_CI_LOG_DIR/iluvatar-torch-api.log"
       - &torch-coverage-collect
         name: Collect Python coverage report
         if: ${{ !cancelled() && hashFiles(format('.ci-logs/{0}', env.COVERAGE_REPORT)) != '' }}
@@ -239,29 +243,32 @@ jobs:
     name: torch-api-test (hygon)
     needs: load-hardware-container-configs
     runs-on: ${{ fromJSON(needs.load-hardware-container-configs.outputs.hygon_runs_on) }}
+    container:
+      image: ${{ needs.load-hardware-container-configs.outputs.hygon_ci_image }}
+      options: ${{ needs.load-hardware-container-configs.outputs.hygon_container_options }}
     timeout-minutes: 65
     env:
-      FLAGCX_CI_CONTAINER_NAME: flagcx-hygon-torch_api-${{ github.run_id }}-${{ github.run_attempt }}
       COVERAGE_REPORT: coverage-hygon-gpu-torch.json
       COVERAGE_ARTIFACT: coverage-hygon-gpu-torch
       FLAGCICD_TOKEN_SET: ${{ secrets.FLAGCICD_API_TOKEN != '' }}
 
     steps:
+      - *torch-trust-workspace
       - *torch-checkout
-      - *torch-docker
-      - name: Run torch-api-test (hygon) in configured container
+      - name: Run torch-api-test (hygon) in job container
         shell: bash
         env:
           FLAGCX_CI_TORCH_COVERAGE: '1'
-          FLAGCX_CI_DOCKER_ARGS: ${{ needs.load-hardware-container-configs.outputs.hygon_docker_args }}
-          FLAGCX_CI_IMAGE: ${{ needs.load-hardware-container-configs.outputs.hygon_ci_image }}
+          FLAGCX_CI_COVERAGE_REPORT: ${{ github.workspace }}/.ci-logs/coverage-hygon-gpu-torch.json
           FLAGCX_CI_SET_ENV: ${{ needs.load-hardware-container-configs.outputs.hygon_set_env }}
           FLAGCX_CI_IGNORE_TEST: ${{ needs.load-hardware-container-configs.outputs.hygon_ignore_test }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci/run_hardware_container.sh"
-          hygon torch-api
-
-      - *torch-cleanup
+          FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLAGCX_CI_LOG_DIR"
+          bash .github/scripts/ci/run_in_host_network.sh \
+            bash .github/scripts/ci/run_hardware_workload.sh hygon torch-api "$FLAGCX_CI_SET_ENV" '' \
+            2>&1 | tee "$FLAGCX_CI_LOG_DIR/hygon-torch-api.log"
       - *torch-coverage-collect
       - *torch-coverage-upload
       - *torch-coverage-archive
@@ -272,14 +279,17 @@ jobs:
     name: torch-api-test (cuda)
     needs: load-hardware-container-configs
     runs-on: ${{ fromJSON(needs.load-hardware-container-configs.outputs.cuda_runs_on) }}
+    container:
+      image: ${{ needs.load-hardware-container-configs.outputs.cuda_ci_image }}
+      options: ${{ needs.load-hardware-container-configs.outputs.cuda_container_options }}
     timeout-minutes: 65
     env:
-      FLAGCX_CI_CONTAINER_NAME: flagcx-cuda-torch_api-${{ github.run_id }}-${{ github.run_attempt }}
       COVERAGE_REPORT: coverage-cuda-gpu-torch.json
       COVERAGE_ARTIFACT: coverage-cuda-gpu-torch
       FLAGCICD_TOKEN_SET: ${{ secrets.FLAGCICD_API_TOKEN != '' }}
 
     steps:
+      - *torch-trust-workspace
       - name: Checkout Code
         uses: actions/checkout@v7
         with:
@@ -293,20 +303,20 @@ jobs:
         shell: bash
         run: bash .github/scripts/ci/checkout_submodules.sh
 
-      - *torch-docker
-      - name: Run torch-api-test (cuda) in configured container
+      - name: Run torch-api-test (cuda) in job container
         shell: bash
         env:
           FLAGCX_CI_TORCH_COVERAGE: '1'
-          FLAGCX_CI_DOCKER_ARGS: ${{ needs.load-hardware-container-configs.outputs.cuda_docker_args }}
-          FLAGCX_CI_IMAGE: ${{ needs.load-hardware-container-configs.outputs.cuda_ci_image }}
+          FLAGCX_CI_COVERAGE_REPORT: ${{ github.workspace }}/.ci-logs/coverage-cuda-gpu-torch.json
           FLAGCX_CI_SET_ENV: ${{ needs.load-hardware-container-configs.outputs.cuda_set_env }}
           FLAGCX_CI_IGNORE_TEST: ${{ needs.load-hardware-container-configs.outputs.cuda_ignore_test }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci/run_hardware_container.sh"
-          cuda torch-api
-
-      - *torch-cleanup
+          FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLAGCX_CI_LOG_DIR"
+          bash .github/scripts/ci/run_in_host_network.sh \
+            bash .github/scripts/ci/run_hardware_workload.sh cuda torch-api "$FLAGCX_CI_SET_ENV" '' \
+            2>&1 | tee "$FLAGCX_CI_LOG_DIR/cuda-torch-api.log"
       - *torch-coverage-collect
       - *torch-coverage-upload
       - *torch-coverage-archive
@@ -317,29 +327,32 @@ jobs:
     name: torch-api-test (metax)
     needs: load-hardware-container-configs
     runs-on: ${{ fromJSON(needs.load-hardware-container-configs.outputs.metax_runs_on) }}
+    container:
+      image: ${{ needs.load-hardware-container-configs.outputs.metax_ci_image }}
+      options: ${{ needs.load-hardware-container-configs.outputs.metax_container_options }}
     timeout-minutes: 65
     env:
-      FLAGCX_CI_CONTAINER_NAME: flagcx-metax-torch_api-${{ github.run_id }}-${{ github.run_attempt }}
       COVERAGE_REPORT: coverage-metax-gpu-torch.json
       COVERAGE_ARTIFACT: coverage-metax-gpu-torch
       FLAGCICD_TOKEN_SET: ${{ secrets.FLAGCICD_API_TOKEN != '' }}
 
     steps:
+      - *torch-trust-workspace
       - *torch-checkout
-      - *torch-docker
-      - name: Run torch-api-test (metax) in configured container
+      - name: Run torch-api-test (metax) in job container
         shell: bash
         env:
           FLAGCX_CI_TORCH_COVERAGE: '1'
-          FLAGCX_CI_DOCKER_ARGS: ${{ needs.load-hardware-container-configs.outputs.metax_docker_args }}
-          FLAGCX_CI_IMAGE: ${{ needs.load-hardware-container-configs.outputs.metax_ci_image }}
+          FLAGCX_CI_COVERAGE_REPORT: ${{ github.workspace }}/.ci-logs/coverage-metax-gpu-torch.json
           FLAGCX_CI_SET_ENV: ${{ needs.load-hardware-container-configs.outputs.metax_set_env }}
           FLAGCX_CI_IGNORE_TEST: ${{ needs.load-hardware-container-configs.outputs.metax_ignore_test }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci/run_hardware_container.sh"
-          metax torch-api
-
-      - *torch-cleanup
+          FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLAGCX_CI_LOG_DIR"
+          bash .github/scripts/ci/run_in_host_network.sh \
+            bash .github/scripts/ci/run_hardware_workload.sh metax torch-api "$FLAGCX_CI_SET_ENV" '' \
+            2>&1 | tee "$FLAGCX_CI_LOG_DIR/metax-torch-api.log"
       - *torch-coverage-collect
       - *torch-coverage-upload
       - *torch-coverage-archive
@@ -350,14 +363,17 @@ jobs:
     name: torch-api-test (ppu)
     needs: load-hardware-container-configs
     runs-on: ${{ fromJSON(needs.load-hardware-container-configs.outputs.ppu_runs_on) }}
+    container:
+      image: ${{ needs.load-hardware-container-configs.outputs.ppu_ci_image }}
+      options: ${{ needs.load-hardware-container-configs.outputs.ppu_container_options }}
     timeout-minutes: 65
     env:
-      FLAGCX_CI_CONTAINER_NAME: flagcx-ppu-torch_api-${{ github.run_id }}-${{ github.run_attempt }}
       COVERAGE_REPORT: coverage-ppu-gpu-torch.json
       COVERAGE_ARTIFACT: coverage-ppu-gpu-torch
       FLAGCICD_TOKEN_SET: ${{ secrets.FLAGCICD_API_TOKEN != '' }}
 
     steps:
+      - *torch-trust-workspace
       - name: Checkout Code
         id: checkout
         uses: actions/checkout@v7
@@ -409,20 +425,20 @@ jobs:
           path: ${{ runner.temp }}/ppu-checkout/workspace.log
           retention-days: 7
 
-      - *torch-docker
-      - name: Run torch-api-test (ppu) in configured container
+      - name: Run torch-api-test (ppu) in job container
         shell: bash
         env:
           FLAGCX_CI_TORCH_COVERAGE: '1'
-          FLAGCX_CI_DOCKER_ARGS: ${{ needs.load-hardware-container-configs.outputs.ppu_docker_args }}
-          FLAGCX_CI_IMAGE: ${{ needs.load-hardware-container-configs.outputs.ppu_ci_image }}
+          FLAGCX_CI_COVERAGE_REPORT: ${{ github.workspace }}/.ci-logs/coverage-ppu-gpu-torch.json
           FLAGCX_CI_SET_ENV: ${{ needs.load-hardware-container-configs.outputs.ppu_set_env }}
           FLAGCX_CI_IGNORE_TEST: ${{ needs.load-hardware-container-configs.outputs.ppu_ignore_test }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci/run_hardware_container.sh"
-          ppu torch-api
-
-      - *torch-cleanup
+          FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLAGCX_CI_LOG_DIR"
+          bash .github/scripts/ci/run_in_host_network.sh \
+            bash .github/scripts/ci/run_hardware_workload.sh ppu torch-api "$FLAGCX_CI_SET_ENV" '' \
+            2>&1 | tee "$FLAGCX_CI_LOG_DIR/ppu-torch-api.log"
       - *torch-coverage-collect
       - *torch-coverage-upload
       - *torch-coverage-archive
@@ -433,29 +449,32 @@ jobs:
     name: torch-api-test (musa)
     needs: load-hardware-container-configs
     runs-on: ${{ fromJSON(needs.load-hardware-container-configs.outputs.mthreads_runs_on) }}
+    container:
+      image: ${{ needs.load-hardware-container-configs.outputs.mthreads_ci_image }}
+      options: ${{ needs.load-hardware-container-configs.outputs.mthreads_container_options }}
     timeout-minutes: 65
     env:
-      FLAGCX_CI_CONTAINER_NAME: flagcx-mthreads-torch_api-${{ github.run_id }}-${{ github.run_attempt }}
       COVERAGE_REPORT: coverage-mthreads-gpu-torch.json
       COVERAGE_ARTIFACT: coverage-mthreads-gpu-torch
       FLAGCICD_TOKEN_SET: ${{ secrets.FLAGCICD_API_TOKEN != '' }}
 
     steps:
+      - *torch-trust-workspace
       - *torch-checkout
-      - *torch-docker
-      - name: Run torch-api-test (musa) in configured container
+      - name: Run torch-api-test (musa) in job container
         shell: bash
         env:
           FLAGCX_CI_TORCH_COVERAGE: '1'
-          FLAGCX_CI_DOCKER_ARGS: ${{ needs.load-hardware-container-configs.outputs.mthreads_docker_args }}
-          FLAGCX_CI_IMAGE: ${{ needs.load-hardware-container-configs.outputs.mthreads_ci_image }}
+          FLAGCX_CI_COVERAGE_REPORT: ${{ github.workspace }}/.ci-logs/coverage-mthreads-gpu-torch.json
           FLAGCX_CI_SET_ENV: ${{ needs.load-hardware-container-configs.outputs.mthreads_set_env }}
           FLAGCX_CI_IGNORE_TEST: ${{ needs.load-hardware-container-configs.outputs.mthreads_ignore_test }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci/run_hardware_container.sh"
-          mthreads torch-api
-
-      - *torch-cleanup
+          FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLAGCX_CI_LOG_DIR"
+          bash .github/scripts/ci/run_in_host_network.sh \
+            bash .github/scripts/ci/run_hardware_workload.sh mthreads torch-api "$FLAGCX_CI_SET_ENV" '' \
+            2>&1 | tee "$FLAGCX_CI_LOG_DIR/mthreads-torch-api.log"
       - *torch-coverage-collect
       - *torch-coverage-upload
       - *torch-coverage-archive
@@ -466,30 +485,33 @@ jobs:
     name: torch-api-test (ascend)
     needs: load-hardware-container-configs
     runs-on: ${{ fromJSON(needs.load-hardware-container-configs.outputs.ascend_runs_on) }}
+    container:
+      image: ${{ needs.load-hardware-container-configs.outputs.ascend_ci_image }}
+      options: ${{ needs.load-hardware-container-configs.outputs.ascend_container_options }}
     timeout-minutes: 65
 
     env:
       FLAGCICD_TOKEN_SET: ${{ secrets.FLAGCICD_API_TOKEN != '' }}
       COVERAGE_REPORT: coverage-ascend-gpu-torch.json
       COVERAGE_ARTIFACT: coverage-ascend-gpu-torch
-      FLAGCX_CI_CONTAINER_NAME: flagcx-ascend-torch_api-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
+      - *torch-trust-workspace
       - *torch-checkout
-      - *torch-docker
-      - name: Run torch-api-test (ascend) in configured container
+      - name: Run torch-api-test (ascend) in job container
         shell: bash
         env:
           FLAGCX_CI_TORCH_COVERAGE: '1'
-          FLAGCX_CI_DOCKER_ARGS: ${{ needs.load-hardware-container-configs.outputs.ascend_docker_args }}
-          FLAGCX_CI_IMAGE: ${{ needs.load-hardware-container-configs.outputs.ascend_ci_image }}
+          FLAGCX_CI_COVERAGE_REPORT: ${{ github.workspace }}/.ci-logs/coverage-ascend-gpu-torch.json
           FLAGCX_CI_SET_ENV: ${{ needs.load-hardware-container-configs.outputs.ascend_set_env }}
           FLAGCX_CI_IGNORE_TEST: ${{ needs.load-hardware-container-configs.outputs.ascend_ignore_test }}
-        run: >-
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci/run_hardware_container.sh"
-          ascend torch-api
-
-      - *torch-cleanup
+          FLAGCX_CI_HOST_NETWORK_REQUIRE_RDMA: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLAGCX_CI_LOG_DIR"
+          bash .github/scripts/ci/run_in_host_network.sh \
+            bash .github/scripts/ci/run_hardware_workload.sh ascend torch-api "$FLAGCX_CI_SET_ENV" '' \
+            2>&1 | tee "$FLAGCX_CI_LOG_DIR/ascend-torch-api.log"
       - *torch-coverage-collect
       - *torch-coverage-upload
       - *torch-coverage-archive
